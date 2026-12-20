@@ -28,6 +28,18 @@ pipeline {
             }
         }
 
+	stage('Deploy to Kubernetes') {
+            steps {
+                withCredentials([file(credentialsId: 'k3d-kubeconfig', variable: 'KUBECONFIG')]) {
+                    sh '''
+                        kubectl set image deployment/my-first-deployment \
+                          nginx="$IMAGE:build-$BUILD_NUMBER"
+                        kubectl rollout status deployment/my-first-deployment \
+                          --timeout=120s
+                    '''
+                }
+            }
+        }
         stage('Push to Docker Hub') {
             steps {
                 withCredentials([usernamePassword(
@@ -48,5 +60,6 @@ pipeline {
                 }
             }
         }
+
     }
 }
