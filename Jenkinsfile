@@ -8,7 +8,9 @@ pipeline {
     }
 
     environment {
-        IMAGE = 'arwaalabbasi/arwa-nginx'
+        REGISTRY = 'harbor.local:8085'
+        PROJECT = 'jenkins-lab'
+        IMAGE = 'my-nginx'
     }
 
     stages {
@@ -22,42 +24,55 @@ pipeline {
             steps {
                 sh '''
                     docker build \
-                      -t "$IMAGE:build-$BUILD_NUMBER" \
-                      -t "$IMAGE:latest" .
+			-t $REGISTRY/$PROJECT/$IMAGE:build-$BUILD_NUMBER \
+                        -t "$REGISTRY/$PROJECT/$IMAGE:latest" .
                 '''
             }
         }
-
-	stage('Push to Docker Hub') {
+	
+	stage('Push to Harbor') {
             steps {
-                withCredentials([usernamePassword(
-                    credentialsId: 'dockerhub-creds',
-                    usernameVariable: 'DOCKER_USER',
-                    passwordVariable: 'DOCKER_TOKEN'
-                )]) {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'harbor-credentials',
+                        usernameVariable: 'HARBOR_USER',
+                        passwordVariable: 'HARBOR_PASS'
+                    )
+                ]) {
                     sh '''
                         set +x
-                        echo "$DOCKER_TOKEN" | docker login \
-                          -u "$DOCKER_USER" --password-stdin
+                        echo "$HARBOR_PASS" |
+                        docker login "$REGISTRY" \
+                          -u "$HARBOR_USER" \
+                          --password-stdin
 
-                        docker push "$IMAGE:build-$BUILD_NUMBER"
-                        docker push "$IMAGE:latest"
+                        docker push "$REGISTRY/$PROJECT/$IMAGE:build-$BUILD_NUMBER"
+			docker push "$REGISTRY/$PROJECT/$IMAGE:latest"
 
-                        docker logout
+			docker logout "$REGISTRY"
                     '''
                 }
             }
         }
+	
 	stage('Deploy to Kubernetes') {
             steps {
-                withCredentials([file(credentialsId: 'k3d-kubeconfig', variable: 'KUBECONFIG')]) {
-                    sh '''
-                        kubectl set image deployment/my-first-deployment \
-                          nginx="$IMAGE:build-$BUILD_NUMBER"
-                        kubectl rollout status deployment/my-first-deployment \
-                          --timeout=120s
-                    '''
-                }
+		withCredentials([
+            file(
+                credentialsId: 'ingress-k3d-kubeconfig',
+                variable: 'KUBECONFIG'
+            )
+        ]) {
+            sh '''
+                kubectl set image deployment/my-nginx \
+                    nginx=$REGISTRY/$PROJECT/$IMAGE:build-$BUILD_NUMBER \
+                    -n cicd-lab
+
+                kubectl rollout status deployment/my-nginx \
+                    -n cicd-lab \
+                    --timeout=180s
+            '''
+        }               
             }
         }
 
